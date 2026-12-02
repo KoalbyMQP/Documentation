@@ -487,8 +487,8 @@ Common error responses:
 | `409` | Instance isn't running. The body is `{"error": "instance is <state>"}`. |
 | `500` | The app's handler raised an exception |
 | `502` | Cortex couldn't reach the app's command server, or the app's reply was invalid |
-| `503` | (`ros` only) The bridge couldn't find the app's ROS service |
-| `504` | The app didn't reply in time |
+| `503` | (`ros` only) The bridge couldn't find the app's ROS service within 2 seconds |
+| `504` | The app didn't reply in time (5 seconds for Cortex, 4 seconds for the `ros` bridge) |
 
 ---
 
@@ -505,7 +505,7 @@ Run a command in the app.
 | `command` | Yes | Command name. Must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. Names starting with `_` are reserved for SDK built-ins and are rejected. |
 | `args` | No | JSON object bound to the handler's parameters by name. Defaults to `{}`. |
 
-**Response:** The HTTP status is the one the app reported (`200`, `400`, `404` or `500`).
+**Response:** The HTTP status is the one the app reported (`200`, `400`, `404` or `500`). Under `ros` it can also be `503` or `504` from the bridge.
 ```json
 {
   "instance": "interactive-counter-dev-1731280000",
@@ -524,7 +524,7 @@ Run a command in the app.
 | `reply.error` | Error message, or `null` |
 | `reply.handler_us` | Time the handler itself ran, in microseconds |
 
-If Cortex can't reach the app (`502`) or times out (`504`), there's no `reply`. The body has an `error` field instead:
+If Cortex itself can't reach the app (`502`) or times out (`504`), there's no `reply`. The body has an `error` field instead:
 ```json
 {
   "instance": "interactive-counter-dev-1731280000",
@@ -532,6 +532,22 @@ If Cortex can't reach the app (`502`) or times out (`504`), there's no `reply`. 
   "transport": "http",
   "forward_us": 5000812,
   "error": "could not reach instance command server: context deadline exceeded"
+}
+```
+
+Under `ros`, the bridge answers Cortex even when the app doesn't. A `503` (no ROS service found) or a `504` (the app didn't reply within the bridge's 4-second timeout) therefore has a `reply` with `ok: false`, not a top-level `error`:
+```json
+{
+  "instance": "interactive-counter-dev-1731280000",
+  "command": "add",
+  "transport": "ros",
+  "forward_us": 2004113,
+  "reply": {
+    "ok": false,
+    "result": null,
+    "error": "no command service for instance interactive-counter-dev-1731280000 (/zara/i_interactive_counter_dev_1731280000/command)",
+    "handler_us": 0
+  }
 }
 ```
 
