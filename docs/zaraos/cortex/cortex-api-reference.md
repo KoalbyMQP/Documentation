@@ -271,7 +271,7 @@ List every instance this Cortex process knows about, including stopped ones.
 ---
 
 #### `GET /instances/{id}`
-Get detailed information for a specific instance. Includes `container_id` and `exit_code` beyond what the list endpoint returns. `exit_code` is `null` while the instance is running.
+Get detailed information for a specific instance. Includes `container_id`, `exit_code` and `command_port` beyond what the list endpoint returns. `exit_code` is `null` while the instance is running.
 
 **Response `200`:** Full instance object.
 
@@ -310,6 +310,8 @@ If the app is a package in the requirements manifest, the package's `privileged`
 - `devices` and `volumes` are added to the package's lists.
 - `env` keys in the request replace the package's values.
 - `privileged: true` turns on privileged mode. `false` doesn't turn it off.
+
+Cortex also passes `ZARA_INSTANCE_ID`, `ZARA_COMMAND_TRANSPORT` and (if a port was allocated) `ZARA_COMMAND_PORT` to every container. These are added last, so they override any `env` keys with the same names. See [Interactivity](#interactivity).
 
 **Response `201`:** Instance summary. Cortex starts the container with the container CLI before it responds, so the response shows the final state: `"running"` on success or `"crashed"` on failure. A container that fails to start still returns `201`, so check `state` and `error`.
 
@@ -462,6 +464,228 @@ Get CPU, memory, and uptime metrics for an instance, read with the container CLI
 ```
 
 **Response `404`:** Instance not found.
+
+---
+
+### Interactivity
+
+These endpoints let the Driver Station send commands to a running app, adjust its controls, and stream its telemetry.
+
+Shared behavior for every endpoint in this section:
+
+- `{id}` is an instance ID **or an app name**. An app name resolves to the app's current instance (the newest `starting` or `running` one, else the newest of any state), so a Driver Station that addresses the app by name keeps working after a restart or update. The resolved instance ID is returned in the `X-Zara-Instance` response header. Cortex lists this header in `Access-Control-Expose-Headers`, so a browser-based Driver Station can read it.
+- The instance must be `running`.
+- Cortex forwards the request over the command transport set by `CORTEX_COMMAND_TRANSPORT` (`http` by default, or `ros`), and names it in the `transport` field of the response.
+- Command, discovery and control requests time out after 5 seconds.
+
+Common error responses:
+
+| Status | Meaning |
+|--------|---------|
+| `400` | Invalid JSON, bad command or control name, or bad args (from the app) |
+| `404` | Instance not found, or the app has no such command or control |
+| `409` | Instance isn't running. The body is `{"error": "instance is <state>"}`. |
+| `500` | The app's handler raised an exception |
+| `502` | Cortex couldn't reach the app's command server, or (for `/commands` and `/controls` only) the app's reply wasn't valid JSON in the SDK's reply shape |
+| `503` | (`ros` only) The bridge couldn't find the app's ROS service within 2 seconds |
+| `504` | The app didn't reply in time (5 seconds for Cortex, 4 seconds for the `ros` bridge) |
+
+---
+
+#### `POST /instances/{id}/command`
+Run a command in the app.
+
+**Request:**
+```json
+{ "command": "add", "args": { "n": 3 } }
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `command` | Yes | Command name. Must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. Names starting with `_` are reserved for SDK built-ins and are rejected. |
+| `args` | No | JSON object bound to the handler's parameters by name. Defaults to `{}`. |
+
+**Response:** The HTTP status is the one the app reported (`200`, `400`, `404` or `500`). Under `ros` it can also be `503` or `504` from the bridge.
+```json
+{
+  "instance": "interactive-counter-dev-1731280000",
+  "command": "add",
+  "transport": "http",
+  "forward_us": 412,
+  "reply": { "ok": true, "result": 45, "error": null, "handler_us": 6 }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `forward_us` | Time Cortex spent delivering the command and waiting for the reply, in microseconds |
+| `reply.ok` | Whether the handler succeeded |
+| `reply.result` | The handler's return value |
+| `reply.error` | Error message, or `null` |
+| `reply.handler_us` | Time the handler itself ran, in microseconds |
+
+Cortex doesn't validate the reply. If the app's reply isn't valid JSON, `reply` is the raw body as a string, returned with whatever status the app sent.
+
+If Cortex itself can't reach the app (`502`) or times out (`504`), there's no `reply`. The body has an `error` field instead:
+```json
+{
+  "instance": "interactive-counter-dev-1731280000",
+  "command": "add",
+  "transport": "http",
+  "forward_us": 5000812,
+  "error": "could not reach instance command server: context deadline exceeded"
+}
+```
+
+Under `ros`, the bridge answers Cortex even when the app doesn't. A `503` (no ROS service found) or a `504` (the app didn't reply within the bridge's 4-second timeout) therefore has a `reply` with `ok: false`, not a top-level `error`:
+```json
+{
+  "instance": "interactive-counter-dev-1731280000",
+  "command": "add",
+  "transport": "ros",
+  "forward_us": 2004113,
+  "reply": {
+    "ok": false,
+    "result": null,
+    "error": "no command service for instance interactive-counter-dev-1731280000 (/zara/i_interactive_counter_dev_1731280000/command)",
+    "handler_us": 0
+  }
+}
+```
+
+---
+
+#### `GET /instances/{id}/commands`
+List the commands the app accepts and their parameters, so the Driver Station can build controls for them.
+
+**Response `200`:**
+```json
+{
+  "instance": "interactive-counter-dev-1731280000",
+  "transport": "http",
+  "commands": [
+    {
+      "name": "set_rate",
+      "params": [ { "name": "hz", "required": true, "type": "float" } ],
+      "doc": "How many times per second the counter ticks (0.1 - 100)."
+    },
+    {
+      "name": "add",
+      "params": [ { "name": "n", "required": false, "type": "int", "default": 1 } ],
+      "doc": "Add n to the counter immediately."
+    }
+  ]
+}
+```
+
+Each parameter has `type` only if the handler annotates it, and `default` only if it has a default. `doc` is the handler's docstring, or `null`.
+
+If the app's SDK predates discovery, the error is `app does not support command discovery (SDK too old?)`.
+
+---
+
+#### `GET /instances/{id}/controls`
+List the app's controls (sliders and toggles) with their current values.
+
+**Response `200`:**
+```json
+{
+  "instance": "demo-dev-1731280000",
+  "transport": "http",
+  "controls": [
+    {
+      "name": "speed",
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "default": 50,
+      "value": 72.5,
+      "doc": "Motor speed in percent.",
+      "handler_calls": 14,
+      "last_seq": 213
+    }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `type` | `float`, `int`, `bool`, `str`, or `null` if the handler has no annotation |
+| `min`, `max`, `step` | Slider range and step, or `null` |
+| `value` | The last value the app's handler finished applying, or `null` if it hasn't applied one yet |
+| `handler_calls` | How many times the handler has run |
+| `last_seq` | The `seq` of the newest accepted update, or `null` |
+
+---
+
+#### `PUT /instances/{id}/controls/{name}`
+Set a control's value. Cortex returns as soon as the app has accepted the value, without waiting for the app's handler to run.
+
+**Request:**
+```json
+{ "value": 42, "seq": 17 }
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `value` | Yes | The new value. The app converts it to the control's type and checks it against `min` and `max`. |
+| `seq` | No (recommended) | An integer the Driver Station increments on every update of this control. Updates with a `seq` that isn't newer than the last accepted one are dropped. |
+
+The app only ever applies the newest value. If updates arrive faster than its handler runs, the intermediate values are skipped. After the handler applies a value, the app publishes it as telemetry `controls.<name>`.
+
+**Response `200`:**
+```json
+{
+  "instance": "demo-dev-1731280000",
+  "control": "speed",
+  "accepted": true,
+  "stale": false,
+  "value": 42,
+  "forward_us": 380
+}
+```
+
+If the update was stale, `accepted` is `false`, `stale` is `true`, and `value` is the newer value the app already has. This still returns `200`.
+
+**Response `400`:** Missing `value`, a non-integer `seq`, a value of the wrong type, or a value outside `min`/`max`.
+**Response `404`:** No control with that name.
+
+---
+
+#### `GET /instances/{id}/telemetry`
+Stream the values the app publishes with `zc.publish`, as Server-Sent Events. Cortex proxies the app's own loopback stream, so the Driver Station only ever talks to Cortex, behind Cortex auth.
+
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `max_hz` | Cap on how many batches per second this viewer receives, from `0` to `1000`. `0` or leaving it out means no cap. |
+
+**Events:**
+
+```
+event: snapshot
+data: {"ts": 1731280000123, "values": {"count": 41, "rate_hz": 1.0}}
+
+event: telemetry
+data: {"ts": 1731280000456, "values": {"count": 42}}
+
+event: telemetry
+data: {"ts": 1731280000789, "values": {"controls.speed": 42}}
+```
+
+| Event | When |
+|-------|------|
+| `snapshot` | Once, on connect: the latest value of every key |
+| `telemetry` | Whenever keys change: only the changed keys |
+| `error` | The app closed its stream, for example because it stopped or crashed. `data` is `{"message": "instance telemetry stream ended"}`, and the stream ends. |
+
+`ts` is a unix timestamp in milliseconds. Values are "latest wins" per key: a slow viewer skips intermediate values rather than falling behind. While nothing is published, the app sends a `: keepalive` comment line every 15 seconds.
+
+**Response `400`:** `max_hz` isn't a number from 0 to 1000.
+**Response `404`:** Instance not found, or the app's SDK doesn't support telemetry.
+**Response `501`:** The active transport (`ros`) doesn't support telemetry.
 
 ---
 
@@ -704,6 +928,7 @@ Returned by the instance endpoints.
 | `started_at` | time | When the instance was created |
 | `stopped_at` | time or `null` | When the instance stopped. `null` while it's running. |
 | `exit_code` | int or `null` | Exit code. `null` while it's running. Only returned by `GET /instances/{id}`. |
+| `command_port` | int | Loopback port the app's command server listens on, passed to the app as `ZARA_COMMAND_PORT`. `0` if none was allocated. Only returned by `GET /instances/{id}`. See [Interactivity](#interactivity). |
 
 ### Event
 
