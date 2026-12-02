@@ -311,7 +311,7 @@ If the app is a package in the requirements manifest, the package's `privileged`
 - `env` keys in the request replace the package's values.
 - `privileged: true` turns on privileged mode. `false` doesn't turn it off.
 
-Cortex also passes `ZARA_INSTANCE_ID`, `ZARA_COMMAND_TRANSPORT` and (if a port was allocated) `ZARA_COMMAND_PORT` to every container. These are added last, so they override any `env` keys with the same names. See [App Interactivity](./interactivity/index.md#environment-cortex-passes-to-every-app).
+Cortex also passes `ZARA_INSTANCE_ID`, `ZARA_COMMAND_TRANSPORT` and (if a port was allocated) `ZARA_COMMAND_PORT` to every container. These are added last, so they override any `env` keys with the same names. See [Interactivity](#interactivity).
 
 **Response `201`:** Instance summary. Cortex starts the container with the container CLI before it responds, so the response shows the final state: `"running"` on success or `"crashed"` on failure. A container that fails to start still returns `201`, so check `state` and `error`.
 
@@ -469,7 +469,7 @@ Get CPU, memory, and uptime metrics for an instance, read with the container CLI
 
 ### Interactivity
 
-These endpoints let the Driver Station send commands to a running app, adjust its controls, and stream its telemetry. See [App Interactivity](./interactivity/index.md) for how they work and [Writing Interactive Apps](./interactivity/writing-interactive-apps.md) for the app side.
+These endpoints let the Driver Station send commands to a running app, adjust its controls, and stream its telemetry.
 
 Shared behavior for every endpoint in this section:
 
@@ -928,7 +928,7 @@ Returned by the instance endpoints.
 | `started_at` | time | When the instance was created |
 | `stopped_at` | time or `null` | When the instance stopped. `null` while it's running. |
 | `exit_code` | int or `null` | Exit code. `null` while it's running. Only returned by `GET /instances/{id}`. |
-| `command_port` | int | Loopback port the app's command server listens on, passed to the app as `ZARA_COMMAND_PORT`. `0` if none was allocated. Only returned by `GET /instances/{id}`. See [App Interactivity](./interactivity/index.md). |
+| `command_port` | int | Loopback port the app's command server listens on, passed to the app as `ZARA_COMMAND_PORT`. `0` if none was allocated. Only returned by `GET /instances/{id}`. See [Interactivity](#interactivity). |
 
 ### Event
 
