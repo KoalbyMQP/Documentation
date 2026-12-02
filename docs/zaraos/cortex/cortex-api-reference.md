@@ -473,7 +473,7 @@ These endpoints let the Driver Station send commands to a running app, adjust it
 
 Shared behavior for every endpoint in this section:
 
-- `{id}` is an instance ID **or an app name**. An app name resolves to the app's current instance (the newest `starting` or `running` one, else the newest of any state), so a Driver Station that addresses the app by name keeps working after a restart or update. The resolved instance ID is returned in the `X-Zara-Instance` response header.
+- `{id}` is an instance ID **or an app name**. An app name resolves to the app's current instance (the newest `starting` or `running` one, else the newest of any state), so a Driver Station that addresses the app by name keeps working after a restart or update. The resolved instance ID is returned in the `X-Zara-Instance` response header. Cortex lists this header in `Access-Control-Expose-Headers`, so a browser-based Driver Station can read it.
 - The instance must be `running`.
 - Cortex forwards the request over the command transport set by `CORTEX_COMMAND_TRANSPORT` (`http` by default, or `ros`), and names it in the `transport` field of the response.
 - Command, discovery and control requests time out after 5 seconds.
