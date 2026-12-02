@@ -486,7 +486,7 @@ Common error responses:
 | `404` | Instance not found, or the app has no such command or control |
 | `409` | Instance isn't running. The body is `{"error": "instance is <state>"}`. |
 | `500` | The app's handler raised an exception |
-| `502` | Cortex couldn't reach the app's command server, or the app's reply was invalid |
+| `502` | Cortex couldn't reach the app's command server, or (for `/commands` and `/controls` only) the app's reply wasn't valid JSON in the SDK's reply shape |
 | `503` | (`ros` only) The bridge couldn't find the app's ROS service within 2 seconds |
 | `504` | The app didn't reply in time (5 seconds for Cortex, 4 seconds for the `ros` bridge) |
 
@@ -523,6 +523,8 @@ Run a command in the app.
 | `reply.result` | The handler's return value |
 | `reply.error` | Error message, or `null` |
 | `reply.handler_us` | Time the handler itself ran, in microseconds |
+
+Cortex doesn't validate the reply. If the app's reply isn't valid JSON, `reply` is the raw body as a string, returned with whatever status the app sent.
 
 If Cortex itself can't reach the app (`502`) or times out (`504`), there's no `reply`. The body has an `error` field instead:
 ```json
