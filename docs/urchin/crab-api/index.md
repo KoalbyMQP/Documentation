@@ -4,9 +4,9 @@ sidebar_label: Crab API Overview
 sidebar_position: 1
 ---
 
-
-
 # Crab API Overview
+
+![](/img/crab-urchin.jpg)
 
 **Crab API** is a high-level Python API that coordinates communication with the **Urchin
 Firmware** on the ESP-32 over USB serial. 
